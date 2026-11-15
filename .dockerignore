@@ -1,0 +1,8 @@
+.git
+.gitignore
+.env
+*.py
+README.md
+compose.yaml
+constructor.sh
+fallo

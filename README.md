@@ -6,47 +6,47 @@
 
 ## 🇪🇸 Español
 
-Kali Linux en Docker, con las herramientas que suelo usar ya instaladas y un menú en Python para no tener que recordar los comandos de Docker. La idea es tener un lab ligero (la imagen pesa mucho menos que una VM) que se levanta, se usa y se apaga con un par de teclas.
+Kali Linux en Docker, con las herramientas que suelo usar ya instaladas y un menú en Python para no tener que recordar los comandos. La imagen se construye con **Docker Compose** a partir de un `dockerfile`, así que actualizar el lab es simplemente volver a construir: no hay que "parchear" un contenedor en caliente ni pelearse con snapshots.
 
-### Qué incluye
+### Archivos del proyecto
 
-- **Imagen `hop_lab`** basada en `kalilinux/kali-rolling`, con:
+| Archivo | Para qué sirve |
+|---|---|
+| `dockerfile` | Define la imagen: base Kali rolling + herramientas + Tor/proxychains |
+| `compose.yaml` | Servicio `kali`, red del host, privilegios y el volumen compartido |
+| `.env` | Carpeta del host que se monta en `/home/kali` (`HOP_HOME`) |
+| `Hop_Lab_Manager.py` | Menú interactivo: iniciar, shell, detener, actualizar |
+| `constructor.sh` | Atajo para construir la imagen con Compose |
+| `config/proxychains.conf` | Configuración de proxychains apuntando a Tor |
 
-  | Categoría | Herramientas |
-  |---|---|
-  | Reconocimiento | `nmap`, `arp-scan`, `net-tools` |
-  | Explotación | `metasploit-framework`, `sqlmap`, `hydra`, `evil-winrm`, `nikto`, `nuclei` |
-  | Web | `dirb`, `dirbuster`, `wfuzz`, `whatweb`, `wpscan`, `gophish` |
-  | Post-explotación | `python3-impacket`, `enum4linux` |
-  | Forense / estego | `exiftool`, `steghide` |
-  | OSINT | `theharvester` |
-  | Red anónima | `tor` + `proxychains` (ya configurado con `config/proxychains.conf`) |
-  | Utilidades | `git`, `nano`, `python3`, `pip`, `netcat-traditional`, `ftp` |
+### Qué incluye la imagen
 
-- Wordlists listas para usar en `/root`: `rockyou.txt` y el directorio de `dirbuster` copiado a `/root/wordlists/`.
+| Categoría | Herramientas |
+|---|---|
+| Reconocimiento | `nmap`, `arp-scan`, `net-tools` |
+| Explotación | `metasploit-framework`, `sqlmap`, `hydra`, `evil-winrm`, `nikto`, `nuclei` |
+| Web | `dirb`, `dirbuster`, `wfuzz`, `whatweb`, `wpscan`, `gophish` |
+| Post-explotación | `python3-impacket`, `enum4linux` |
+| Forense / estego | `exiftool`, `steghide` |
+| OSINT | `theharvester` |
+| Anonimato | `tor` + `proxychains` (ya configurado) |
+| Utilidades | `git`, `nano`, `python3`, `pip`, `netcat-traditional`, `ftp` |
 
-- **`Hop_Lab_Manager.py`**: menú interactivo con colores para iniciar, entrar, parar y actualizar el contenedor.
-
-- `config/proxychains.conf`: configuración de proxychains apuntando a Tor.
+Además: wordlists en `/root` (`rockyou.txt` y las de `dirbuster` en `/root/wordlists/`).
 
 ### Requisitos
 
-- Docker (con el servicio corriendo)
-- Python 3
-- `colorama` → `pip install colorama`
-- En Linux se usa `sudo` para hablar con Docker; en Windows hace falta Docker Desktop arrancado a mano.
+- Docker con el plugin **Compose v2** (`docker compose`). También funciona con `docker-compose` v1.
+- Python 3 y `colorama` → `pip install colorama`
+- Si tu usuario está en el grupo `docker`, el script no pide contraseña; si no, usa `sudo` automáticamente.
 
 ### Instalación
 
 ```bash
 git clone <este-repo>
 cd dockerfile
-
-# 1. Construir la imagen (tarda bastante la primera vez)
-./constructor.sh          # equivale a: sudo docker build -t hop_lab .
-
-# 2. Dependencia del menú
 pip install colorama
+./constructor.sh        # opcional: la opción 1 del menú también construye si falta la imagen
 ```
 
 ### Uso
@@ -57,89 +57,114 @@ python3 Hop_Lab_Manager.py
 
 | Opción | Acción | Qué hace exactamente |
 |---|---|---|
-| `1` | Iniciar contenedor | Borra el contenedor `hop_lab` si ya existía y crea uno nuevo con `docker run --network=host --privileged -v $PWD:/home -d hop_lab tail -f /dev/null` |
-| `2` | Abrir shell | `docker exec -ti hop_lab /bin/bash` (en Windows lanza `cmd`) |
-| `3` | Detener contenedor | `docker stop hop_lab`. El contenedor se conserva |
-| `4` | Actualizar + snapshot | `apt update && apt upgrade` dentro del contenedor, guarda el estado con `docker commit`, borra la imagen antigua y deja la nueva como `hop_lab:latest` |
+| `1` | Iniciar | `docker compose up -d --build`. Construye la imagen si no existe y aplica los cambios del `dockerfile` que aún no estén en la imagen. Funciona desde cualquier carpeta |
+| `2` | Shell | `docker exec -ti hop_lab /bin/bash` (en Windows, `cmd`) |
+| `3` | Detener / eliminar | `docker compose down`. Elimina el contenedor; la imagen y la carpeta compartida se conservan |
+| `4` | Actualizar / rebuild | Reconstruye la imagen (`build --pull --no-cache`), recrea el contenedor y borra la imagen vieja |
 | `5` | Salir | Cierra el menú (no para el contenedor) |
 
-### Cómo funciona el contenedor
+### Volumen compartido
 
-- **`--network=host`**: comparte la red del host, así que las herramientas ven tus interfaces y puedes recibir reverse shells sin mapear puertos.
-- **`--privileged`**: acceso completo a dispositivos; necesario para cosas como `arp-scan`, capturas o montajes.
-- **`-v $PWD:/home`**: el directorio desde el que lanzas el script se monta en `/home` dentro del contenedor. Todo lo que guardes ahí **sí persiste**; lo que escribas fuera de `/home` vive en la capa del contenedor y se pierde al borrarlo.
-- El contenedor se queda dormido con `tail -f /dev/null` y tú entras cuando quieras con la opción 2.
+Dentro del contenedor tu "escritorio" es **`/home/kali`**, y está conectado a una carpeta del host:
 
-### La opción de actualizar (snapshot)
+```yaml
+# compose.yaml
+volumes:
+  - ${HOP_HOME:-/home/hop/Descargas/jueguitos}:/home/kali
+```
 
-Kali es una distribución *rolling*, así que se desactualiza rápido. La opción `4` hace esto:
+La ruta se cambia en **`.env`**:
 
-1. Arranca el contenedor si no lo está.
-2. Ejecuta dentro (como root, sin `sudo`, con `DEBIAN_FRONTEND=noninteractive` para que `dpkg` no se quede esperando preguntas):
+```dotenv
+HOP_HOME=/home/hop/Descargas/jueguitos
+```
 
-   ```bash
-   apt-get update && apt-get -y -o Dpkg::Options::=--force-confold upgrade
-   ```
+Todo lo que guardes en `/home/kali` (dentro del contenedor) aparece en esa carpeta del host y **persiste** entre reinicios y actualizaciones. Lo que escribas fuera de esa ruta vive en la capa del contenedor y se pierde al recrearlo.
 
-3. Congela el contenedor actualizado en una imagen temporal `hop_lab:snapshot-AAAAMMDD-HHMMSS`.
-4. Borra el contenedor viejo, mueve el tag `latest` a la imagen nueva y elimina la imagen anterior.
-5. Vuelve a levantar el contenedor con la imagen ya actualizada.
+> ¿Por qué no montar la carpeta desde la que lanzas el script, como antes? Porque Compose está atado al directorio del `compose.yaml`: si el volumen dependiera del `$PWD`, la carpeta compartida cambiaría según desde donde abras el menú. Con `.env` es siempre la misma y el menú se puede lanzar desde cualquier sitio.
 
-Si el `apt` falla, no se toca ninguna imagen: te muestra el error y sigues como estabas.
+### Actualizar (opción 4)
 
-> ⚠️ Al borrar la imagen anterior **no hay rollback**. Si quieres conservarla, comenta la línea del `docker rmi {vieja_id}` en `actualizar()`.
+Kali es una distribución *rolling*: se queda vieja rápido. En vez de entrar al contenedor y hacer `apt upgrade` (que además deja paquetes retenidos y ensucia la imagen), la opción 4 reconstruye la imagen desde cero:
+
+> 🧠 **¿No basta con la opción 1?** No. `up --build` solo reconstruye si cambió el `dockerfile`, y aunque lo haga, Docker reutiliza las capas cacheadas: el `apt update/full-upgrade` no se vuelve a ejecutar. La opción 4 es la única que refresca los paquetes de verdad.
+
+```bash
+docker compose build --pull --no-cache   # base Kali nueva + apt update/full-upgrade + herramientas
+docker compose up -d --force-recreate    # contenedor nuevo con la imagen nueva
+docker rmi <id-imagen-vieja>             # borra la anterior
+```
+
+- `--pull` coge la última `kalilinux/kali-rolling`.
+- `--no-cache` obliga a repetir el `apt update && apt full-upgrade` del `dockerfile`; sin esto Docker reutilizaría la caché y no actualizaría nada.
+- La imagen nueva se construye desde la base, **no es hija de la anterior**, así que la vieja se puede borrar de verdad (con `docker commit` era imposible: Docker responde `image has dependent child images`).
+- Si el build falla, no se toca nada: sigues con la imagen y el contenedor que tenías.
+
+> ⚠️ Al reconstruir se pierde lo que hayas instalado a mano dentro del contenedor. Si quieres conservarlo, añádelo al `dockerfile` y forma parte de la imagen.
+>
+> ⚠️ La imagen antigua se elimina. Si prefieres guardarla para volver atrás, comenta el `docker rmi` al final de `actualizar()`.
+>
+> 🧹 Si vienes de la versión con `docker commit`, la primera actualización deja atrás las cadenas de imágenes viejas. Puedes limpiarlas con `docker image prune -f` (solo borra imágenes colgantes).
+
+### Detalles técnicos
+
+- **`network_mode: host`**: comparte la red del host; las herramientas ven tus interfaces y las reverse shells funcionan sin mapear puertos.
+- **`privileged: true`**: acceso a dispositivos; necesario para `arp-scan`, capturas, montajes, etc.
+- El contenedor se queda dormido con `tail -f /dev/null` y entras con la opción 2.
+- Las listas de `apt` se borran al construir para que la imagen pese menos: si instalas algo dentro del contenedor, haz `apt update` primero.
+- `DEBIAN_FRONTEND=noninteractive` evita que `dpkg` se quede esperando respuestas durante el build.
 
 ### Avisos
 
-- Es un entorno `--privileged` con red del host: úsalo en tu máquina de laboratorio, no en producción.
-- La imagen borra el estado del contenedor al recrearlo (opción 1) salvo lo que esté en `/home`.
-- Usa todo esto solo en sistemas y redes para los que tengas permiso. El resto es ilegal y no es mi problema.
+- Es un contenedor `--privileged` con red del host: úsalo en tu máquina de laboratorio, nunca en producción.
+- Al recrear el contenedor se pierde su capa de escritura, salvo lo que esté en `/home/kali`.
+- Usa todo esto solo en sistemas y redes para los que tengas permiso.
 
 ---
 
 ## 🇬🇧 English
 
-Kali Linux in Docker, preloaded with the tools I actually use, plus a small Python menu so I don't have to remember Docker commands. The goal is a lightweight lab (the image is far smaller than a VM) you can spin up, use, and shut down in seconds.
+Kali Linux in Docker, preloaded with the tools I actually use, plus a Python menu so I don't have to remember Docker commands. The image is built with **Docker Compose** from a `dockerfile`, so updating the lab is just rebuilding it — no hot-patching a container and no snapshot hacks.
 
-### What's inside
+### Project files
 
-- **`hop_lab` image** based on `kalilinux/kali-rolling`, with:
+| File | Purpose |
+|---|---|
+| `dockerfile` | Image definition: Kali rolling base + tools + Tor/proxychains |
+| `compose.yaml` | `kali` service, host networking, privileges and the shared volume |
+| `.env` | Host folder mounted at `/home/kali` (`HOP_HOME`) |
+| `Hop_Lab_Manager.py` | Interactive menu: start, shell, stop, update |
+| `constructor.sh` | Shortcut to build the image through Compose |
+| `config/proxychains.conf` | Proxychains config routing traffic through Tor |
 
-  | Category | Tools |
-  |---|---|
-  | Recon | `nmap`, `arp-scan`, `net-tools` |
-  | Exploitation | `metasploit-framework`, `sqlmap`, `hydra`, `evil-winrm`, `nikto`, `nuclei` |
-  | Web | `dirb`, `dirbuster`, `wfuzz`, `whatweb`, `wpscan`, `gophish` |
-  | Post-exploitation | `python3-impacket`, `enum4linux` |
-  | Forensics / stego | `exiftool`, `steghide` |
-  | OSINT | `theharvester` |
-  | Anonymity | `tor` + `proxychains` (preconfigured via `config/proxychains.conf`) |
-  | Utilities | `git`, `nano`, `python3`, `pip`, `netcat-traditional`, `ftp` |
+### What's inside the image
 
-- Ready-to-use wordlists in `/root`: `rockyou.txt` and the `dirbuster` wordlists copied to `/root/wordlists/`.
+| Category | Tools |
+|---|---|
+| Recon | `nmap`, `arp-scan`, `net-tools` |
+| Exploitation | `metasploit-framework`, `sqlmap`, `hydra`, `evil-winrm`, `nikto`, `nuclei` |
+| Web | `dirb`, `dirbuster`, `wfuzz`, `whatweb`, `wpscan`, `gophish` |
+| Post-exploitation | `python3-impacket`, `enum4linux` |
+| Forensics / stego | `exiftool`, `steghide` |
+| OSINT | `theharvester` |
+| Anonymity | `tor` + `proxychains` (preconfigured) |
+| Utilities | `git`, `nano`, `python3`, `pip`, `netcat-traditional`, `ftp` |
 
-- **`Hop_Lab_Manager.py`**: a colored interactive menu to start, enter, stop and update the container.
-
-- `config/proxychains.conf`: proxychains config routing traffic through Tor.
+Plus wordlists in `/root` (`rockyou.txt` and the `dirbuster` lists under `/root/wordlists/`).
 
 ### Requirements
 
-- Docker (daemon running)
-- Python 3
-- `colorama` → `pip install colorama`
-- On Linux the script uses `sudo` for Docker; on Windows you must start Docker Desktop manually.
+- Docker with the **Compose v2** plugin (`docker compose`). `docker-compose` v1 also works.
+- Python 3 and `colorama` → `pip install colorama`
+- If your user is in the `docker` group the script won't ask for a password; otherwise it falls back to `sudo`.
 
 ### Install
 
 ```bash
 git clone <this-repo>
 cd dockerfile
-
-# 1. Build the image (the first build takes a while)
-./constructor.sh          # same as: sudo docker build -t hop_lab .
-
-# 2. Menu dependency
 pip install colorama
+./constructor.sh        # optional: menu option 1 also builds the image if missing
 ```
 
 ### Usage
@@ -150,40 +175,65 @@ python3 Hop_Lab_Manager.py
 
 | Option | Action | What it actually does |
 |---|---|---|
-| `1` | Start container | Removes any existing `hop_lab` container and runs a fresh one with `docker run --network=host --privileged -v $PWD:/home -d hop_lab tail -f /dev/null` |
-| `2` | Open shell | `docker exec -ti hop_lab /bin/bash` (falls back to `cmd` on Windows) |
-| `3` | Stop container | `docker stop hop_lab`. The container is kept |
-| `4` | Update + snapshot | Runs `apt update && apt upgrade` inside the container, commits the state as a new image, deletes the old image and tags the new one as `hop_lab:latest` |
-| `5` | Quit | Leaves the menu (it does **not** stop the container) |
+| `1` | Start | `docker compose up -d --build`. Builds the image if it's missing and applies `dockerfile` changes not yet in the image. Works from any directory |
+| `2` | Shell | `docker exec -ti hop_lab /bin/bash` (falls back to `cmd` on Windows) |
+| `3` | Stop / remove | `docker compose down`. Removes the container; the image and the shared folder stay |
+| `4` | Update / rebuild | Rebuilds the image (`build --pull --no-cache`), recreates the container and deletes the old image |
+| `5` | Quit | Leaves the menu (does **not** stop the container) |
 
-### How the container works
+### Shared volume
 
-- **`--network=host`**: shares the host network, so tools see your interfaces and reverse shells work without port mapping.
-- **`--privileged`**: full device access; needed for things like `arp-scan`, packet capture or mounts.
-- **`-v $PWD:/home`**: the directory you launch the script from is mounted at `/home` inside the container. Anything there **persists**; anything outside `/home` lives in the container layer and is lost when the container is removed.
-- The container idles with `tail -f /dev/null`; you jump in whenever you want with option 2.
+Inside the container your "desktop" is **`/home/kali`**, bind-mounted to a host folder:
 
-### The update option (snapshots)
+```yaml
+# compose.yaml
+volumes:
+  - ${HOP_HOME:-/home/hop/Descargas/jueguitos}:/home/kali
+```
 
-Kali is a *rolling* distro, so it drifts out of date quickly. Option `4` does this:
+Change the path in **`.env`**:
 
-1. Starts the container if it isn't running.
-2. Runs inside it (as root, no `sudo`, with `DEBIAN_FRONTEND=noninteractive` so `dpkg` never waits for input):
+```dotenv
+HOP_HOME=/home/hop/Descargas/jueguitos
+```
 
-   ```bash
-   apt-get update && apt-get -y -o Dpkg::Options::=--force-confold upgrade
-   ```
+Anything you save in `/home/kali` shows up in that host folder and **persists** across restarts and updates. Anything outside that path lives in the container layer and is lost when the container is recreated.
 
-3. Freezes the upgraded container into a temporary image `hop_lab:snapshot-YYYYMMDD-HHMMSS`.
-4. Removes the old container, moves the `latest` tag to the new image and deletes the previous image.
-5. Restarts the container from the freshly built image.
+> Why not mount the directory you launch the script from, like before? Because Compose is tied to the `compose.yaml` directory: a `$PWD`-based volume would change the shared folder depending on where you run the menu. With `.env` it's always the same folder and the menu works from anywhere.
 
-If `apt` fails, no image is touched: you get the error and everything stays as it was.
+### Updating (option 4)
 
-> ⚠️ Deleting the old image means **no rollback**. If you want to keep it, comment out the `docker rmi {vieja_id}` line inside `actualizar()`.
+Kali is a *rolling* distro, so it ages fast. Instead of `apt upgrade` inside a running container (which keeps packages back and dirties the image), option 4 rebuilds the image from scratch:
+
+> 🧠 **Isn't option 1 enough?** No. `up --build` only rebuilds when the `dockerfile` changed, and even then Docker reuses cached layers: the `apt update/full-upgrade` does not run again. Option 4 is the only one that truly refreshes packages.
+
+```bash
+docker compose build --pull --no-cache   # fresh Kali base + apt update/full-upgrade + tools
+docker compose up -d --force-recreate    # new container from the new image
+docker rmi <old-image-id>                # delete the previous image
+```
+
+- `--pull` fetches the latest `kalilinux/kali-rolling`.
+- `--no-cache` forces the `apt update && apt full-upgrade` in the `dockerfile` to run again; without it Docker reuses the cache and nothing gets updated.
+- The new image is built from the base, **not as a child of the old one**, so the old image really can be deleted (with `docker commit` it was impossible: Docker answers `image has dependent child images`).
+- If the build fails, nothing is touched: your current image and container stay as they were.
+
+> ⚠️ Rebuilding discards anything you installed by hand inside the container. Add it to the `dockerfile` so it becomes part of the image.
+>
+> ⚠️ The old image is deleted. If you'd rather keep it as a rollback point, comment out the `docker rmi` call at the end of `actualizar()`.
+>
+> 🧹 Coming from the `docker commit` version? The first update leaves the old image chains behind. Clean them up with `docker image prune -f` (only dangling images are removed).
+
+### Technical details
+
+- **`network_mode: host`**: shares the host network, so tools see your interfaces and reverse shells work without port mapping.
+- **`privileged: true`**: device access; needed for `arp-scan`, packet capture, mounts, etc.
+- The container idles with `tail -f /dev/null`; jump in with option 2.
+- APT lists are wiped during the build to keep the image small: run `apt update` first if you install packages inside the container.
+- `DEBIAN_FRONTEND=noninteractive` keeps `dpkg` from waiting for input during the build.
 
 ### Disclaimer
 
 - This is a `--privileged` container with host networking: run it on your own lab machine, never in production.
-- Recreating the container (option 1) wipes its state except whatever lives in `/home`.
+- Recreating the container wipes its writable layer except whatever lives in `/home/kali`.
 - Only use this against systems and networks you are allowed to test. Anything else is illegal, and that's on you.
