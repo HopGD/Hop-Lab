@@ -30,7 +30,7 @@ Kali Linux en Docker, con las herramientas que suelo usar ya instaladas y un men
 | Forense / estego | `exiftool`, `steghide` |
 | OSINT | `theharvester` |
 | Anonimato | `tor` + `proxychains` (ya configurado) |
-| Utilidades | `git`, `nano`, `python3`, `pip`, `netcat-traditional`, `ftp` |
+| Utilidades | `git`, `nano`, `python3`, `pip`, `netcat-traditional`, `iproute2`, `iputils-ping`, `ftp` |
 
 Además: wordlists en `/root` (`rockyou.txt` y las de `dirbuster` en `/root/wordlists/`).
 
@@ -57,10 +57,10 @@ python3 Hop_Lab_Manager.py
 
 | Opción | Acción | Qué hace exactamente |
 |---|---|---|
-| `1` | Iniciar | `docker compose up -d --build`. Construye la imagen si no existe y aplica los cambios del `dockerfile` que aún no estén en la imagen. Funciona desde cualquier carpeta |
+| `1` | Iniciar | `docker compose up -d`. Si la imagen aún no existe, la construye mostrando el progreso. Si ya existe, levanta en segundos (no reconstruye). Funciona desde cualquier carpeta |
 | `2` | Shell | `docker exec -ti hop_lab /bin/bash` (en Windows, `cmd`) |
 | `3` | Detener / eliminar | `docker compose down`. Elimina el contenedor; la imagen y la carpeta compartida se conservan |
-| `4` | Actualizar / rebuild | Reconstruye la imagen (`build --pull --no-cache`), recrea el contenedor y borra la imagen vieja |
+| `4` | Actualizar / rebuild | Reconstruye la imagen (`build --pull --no-cache`) mostrando el progreso en directo, recrea el contenedor y borra la imagen vieja |
 | `5` | Salir | Cierra el menú (no para el contenedor) |
 
 ### Volumen compartido
@@ -87,7 +87,7 @@ Todo lo que guardes en `/home/kali` (dentro del contenedor) aparece en esa carpe
 
 Kali es una distribución *rolling*: se queda vieja rápido. En vez de entrar al contenedor y hacer `apt upgrade` (que además deja paquetes retenidos y ensucia la imagen), la opción 4 reconstruye la imagen desde cero:
 
-> 🧠 **¿No basta con la opción 1?** No. `up --build` solo reconstruye si cambió el `dockerfile`, y aunque lo haga, Docker reutiliza las capas cacheadas: el `apt update/full-upgrade` no se vuelve a ejecutar. La opción 4 es la única que refresca los paquetes de verdad.
+> 🧠 **¿No basta con la opción 1?** No. La opción 1 usa `up` y no reconstruye nunca si la imagen ya existe. La 4 es la única que vuelve a ejecutar el `apt update/full-upgrade` del `dockerfile` (con `--no-cache`, porque si no Docker reutiliza las capas cacheadas).
 
 ```bash
 docker compose build --pull --no-cache   # base Kali nueva + apt update/full-upgrade + herramientas
@@ -113,6 +113,20 @@ docker rmi <id-imagen-vieja>             # borra la anterior
 - El contenedor se queda dormido con `tail -f /dev/null` y entras con la opción 2.
 - Las listas de `apt` se borran al construir para que la imagen pese menos: si instalas algo dentro del contenedor, haz `apt update` primero.
 - `DEBIAN_FRONTEND=noninteractive` evita que `dpkg` se quede esperando respuestas durante el build.
+
+### Problemas típicos
+
+**Parece que se queda congelado.** Está construyendo: la primera construcción (o una actualización) descarga varios GB de paquetes. Ahora el progreso real de Docker se muestra en directo. Puedes cortar con `Ctrl+C` sin romper nada: la imagen anterior se conserva y el siguiente intento reutiliza lo ya descargado.
+
+**Pulsé 1 y no aparecen las herramientas nuevas.** La opción 1 no reconstruye si la imagen ya existe. Añade lo que quieras al `dockerfile` y pulsa **4**.
+
+**¿Comparte la IP con el anfitrión?** Sí, `network_mode: host`. Dentro del contenedor:
+
+```bash
+hostname -I      # o: ip -br a
+```
+
+debe devolver las mismas IPs que en el host. La imagen incluye `iproute2` e `iputils-ping` para poder comprobarlo (antes `ip` no estaba instalado y parecía que no había red).
 
 ### Avisos
 
@@ -148,7 +162,7 @@ Kali Linux in Docker, preloaded with the tools I actually use, plus a Python men
 | Forensics / stego | `exiftool`, `steghide` |
 | OSINT | `theharvester` |
 | Anonymity | `tor` + `proxychains` (preconfigured) |
-| Utilities | `git`, `nano`, `python3`, `pip`, `netcat-traditional`, `ftp` |
+| Utilities | `git`, `nano`, `python3`, `pip`, `netcat-traditional`, `iproute2`, `iputils-ping`, `ftp` |
 
 Plus wordlists in `/root` (`rockyou.txt` and the `dirbuster` lists under `/root/wordlists/`).
 
@@ -175,10 +189,10 @@ python3 Hop_Lab_Manager.py
 
 | Option | Action | What it actually does |
 |---|---|---|
-| `1` | Start | `docker compose up -d --build`. Builds the image if it's missing and applies `dockerfile` changes not yet in the image. Works from any directory |
+| `1` | Start | `docker compose up -d`. Builds the image with live progress if it doesn't exist yet; if it does, it starts in seconds (no rebuild). Works from any directory |
 | `2` | Shell | `docker exec -ti hop_lab /bin/bash` (falls back to `cmd` on Windows) |
 | `3` | Stop / remove | `docker compose down`. Removes the container; the image and the shared folder stay |
-| `4` | Update / rebuild | Rebuilds the image (`build --pull --no-cache`), recreates the container and deletes the old image |
+| `4` | Update / rebuild | Rebuilds the image (`build --pull --no-cache`) with live progress, recreates the container and deletes the old image |
 | `5` | Quit | Leaves the menu (does **not** stop the container) |
 
 ### Shared volume
@@ -205,7 +219,7 @@ Anything you save in `/home/kali` shows up in that host folder and **persists** 
 
 Kali is a *rolling* distro, so it ages fast. Instead of `apt upgrade` inside a running container (which keeps packages back and dirties the image), option 4 rebuilds the image from scratch:
 
-> 🧠 **Isn't option 1 enough?** No. `up --build` only rebuilds when the `dockerfile` changed, and even then Docker reuses cached layers: the `apt update/full-upgrade` does not run again. Option 4 is the only one that truly refreshes packages.
+> 🧠 **Isn't option 1 enough?** No. Option 1 runs `up` and never rebuilds an existing image. Option 4 is the only one that re-runs the `apt update/full-upgrade` from the `dockerfile` (using `--no-cache`, otherwise Docker reuses cached layers).
 
 ```bash
 docker compose build --pull --no-cache   # fresh Kali base + apt update/full-upgrade + tools
@@ -231,6 +245,20 @@ docker rmi <old-image-id>                # delete the previous image
 - The container idles with `tail -f /dev/null`; jump in with option 2.
 - APT lists are wiped during the build to keep the image small: run `apt update` first if you install packages inside the container.
 - `DEBIAN_FRONTEND=noninteractive` keeps `dpkg` from waiting for input during the build.
+
+### Common issues
+
+**It looks frozen.** It's building: the first build (or an update) downloads several GB of packages. Docker's real progress is now streamed live. You can hit `Ctrl+C` safely: the previous image stays and the next attempt reuses what was already downloaded.
+
+**I pressed 1 and the new tools aren't there.** Option 1 never rebuilds an existing image. Add what you need to the `dockerfile` and press **4**.
+
+**Does it share the host IP?** Yes, `network_mode: host`. Inside the container:
+
+```bash
+hostname -I      # or: ip -br a
+```
+
+should return the same IPs as the host. The image now ships `iproute2` and `iputils-ping` so you can check it (previously `ip` wasn't installed, which made it look like networking was broken).
 
 ### Disclaimer
 

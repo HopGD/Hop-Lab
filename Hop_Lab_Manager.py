@@ -115,6 +115,20 @@ def run_cmd(cmd):
     stdout, stderr, _ = run_cmd_full(cmd)
     return stdout, stderr
 
+# Ejecutar comando mostrando su salida en directo (construcciones largas: así se ve qué está pasando)
+def run_cmd_stream(cmd):
+    print(f"{Style.DIM}$ {cmd}{Style.RESET_ALL}", flush=True)
+    try:
+        return subprocess.run(cmd, shell=True).returncode
+    except KeyboardInterrupt:
+        print(f"\n{Fore.YELLOW}⚠ Cancelado por el usuario{Style.RESET_ALL}")
+        return 130
+
+# ¿Existe ya la imagen?
+def imagen_existe():
+    out, _, rc = run_cmd_full(f"{sudo_prefix()}docker image inspect -f '{{{{.Id}}}}' {IMAGEN}")
+    return rc == 0 and bool(out.strip())
+
 # Verificar que Docker está corriendo y levantarlo si es necesario
 def verificar_docker():
     print(f"{Fore.CYAN}> Verificando servicios del sistema...{Style.RESET_ALL}")
@@ -165,17 +179,29 @@ def iniciar():
 
     migrar_contenedor_antiguo()
 
+    # Solo se construye si la imagen no existe. Si ya está, arriba en segundos.
+    if not imagen_existe():
+        print(f"{Fore.YELLOW}⚠ No existe la imagen {IMAGEN}: se construye ahora.{Style.RESET_ALL}")
+        print(f"{Fore.YELLOW}  ℹ Puede tardar bastante; abajo verás el progreso real de Docker.{Style.RESET_ALL}")
+        rc = run_cmd_stream(f"{compose()} build")
+        if rc != 0:
+            print(f"{Fore.RED}✖ ERROR: falló la construcción de la imagen{Style.RESET_ALL}")
+            return
+
     print(f"{Fore.GREEN}> Ejecutando protocolo de inicio...{Style.RESET_ALL}")
-    out, err, rc = run_cmd_full(f"{compose()} up -d --build --remove-orphans")
+    rc = run_cmd_stream(f"{compose()} up -d --remove-orphans")
     if rc != 0:
         print(f"{Fore.RED}✖ ERROR: no se pudo levantar el contenedor{Style.RESET_ALL}")
-        detalle = "\n".join(x for x in (cola(out), cola(err)) if x)
-        if detalle:
-            print(f"{Fore.RED}{detalle}{Style.RESET_ALL}")
         return
 
     print(f"{Fore.GREEN}✓ Contenedor [{Fore.CYAN}{CONTAINER_NAME}{Fore.GREEN}] iniciado exitosamente{Style.RESET_ALL}")
     print(f"{Fore.CYAN}  ℹ Carpeta compartida: {ruta} ➜ {HOME_CONTENEDOR}{Style.RESET_ALL}")
+
+    modo, _ = run_cmd(f"{sudo_prefix()}docker inspect -f '{{{{.HostConfig.NetworkMode}}}}' {CONTAINER_NAME}")
+    if modo.strip() == "host":
+        print(f"{Fore.CYAN}  ℹ Red: host (misma IP que el anfitrión){Style.RESET_ALL}")
+    else:
+        print(f"{Fore.YELLOW}  ⚠ Red: {modo.strip() or '?'} (no comparte la IP del anfitrión){Style.RESET_ALL}")
 
 # Abrir shell interactivo en contenedor
 def abrir_shell():
@@ -220,27 +246,19 @@ def actualizar():
 
     # --pull  : coge la última kalilinux/kali-rolling
     # --no-cache: fuerza a repetir apt update/upgrade del Dockerfile (sin esto Docker reutiliza la caché)
-    print(f"{Fore.CYAN}> Reconstruyendo la imagen (puede tardar bastante, no interrumpas)...{Style.RESET_ALL}")
-    out, err, rc = run_cmd_full(f"{compose()} build --pull --no-cache")
+    print(f"{Fore.CYAN}> Reconstruyendo la imagen. Puede tardar mucho; abajo verás el progreso real.{Style.RESET_ALL}")
+    inicio = time.time()
+    rc = run_cmd_stream(f"{compose()} build --pull --no-cache")
     if rc != 0:
-        print(f"{Fore.RED}✖ ERROR: falló la construcción de la imagen{Style.RESET_ALL}")
-        detalle = "\n".join(x for x in (cola(out, 2000), cola(err, 2000)) if x)
-        if detalle:
-            print(f"{Fore.RED}{detalle}{Style.RESET_ALL}")
+        print(f"{Fore.RED}✖ ERROR: falló la construcción de la imagen (código {rc}){Style.RESET_ALL}")
         print(f"{Fore.YELLOW}  ℹ No se ha modificado nada: la imagen anterior sigue intacta{Style.RESET_ALL}")
         return
-
-    ultimas = "\n".join(cola(err, 600).splitlines()[-8:])
-    if ultimas:
-        print(f"{Style.DIM}{ultimas}{Style.RESET_ALL}")
+    print(f"{Fore.GREEN}✓ Imagen construida en {int(time.time() - inicio)}s{Style.RESET_ALL}")
 
     print(f"{Fore.MAGENTA}> Recreando el contenedor con la imagen actualizada...{Style.RESET_ALL}")
-    out, err, rc = run_cmd_full(f"{compose()} up -d --force-recreate")
+    rc = run_cmd_stream(f"{compose()} up -d --force-recreate")
     if rc != 0:
         print(f"{Fore.RED}✖ ERROR: la imagen se construyó, pero no se pudo recrear el contenedor{Style.RESET_ALL}")
-        detalle = "\n".join(x for x in (cola(out, 1200), cola(err, 1200)) if x)
-        if detalle:
-            print(f"{Fore.RED}{detalle}{Style.RESET_ALL}")
         return
 
     nueva_id, _, _ = run_cmd_full(f"{sudo_prefix()}docker image inspect -f '{{{{.Id}}}}' {IMAGEN}")
@@ -273,7 +291,7 @@ def banner():
 ║ #    #  #mm#  #      #mmmmm #    # #mmmm"                ║
 ║                                                          ║
 ╠══════════════════════════════════════════════════════════╣
-║  > SISTEMA DE GESTIÓN DE CONTENEDORES v3.0               ║
+║  > SISTEMA DE GESTIÓN DE CONTENEDORES v3.1               ║
 ║  > MODO: {Fore.GREEN}HACKER{Style.RESET_ALL}{Fore.CYAN} | CONEXIÓN: {Fore.GREEN}SEGURA{Style.RESET_ALL}{Fore.CYAN}                       ║
 ╚══════════════════════════════════════════════════════════╝
 """)
