@@ -29,6 +29,7 @@ Kali Linux en Docker, con las herramientas que suelo usar ya instaladas y un men
 | Post-explotación | `python3-impacket`, `enum4linux` |
 | Forense / estego | `exiftool`, `steghide` |
 | OSINT | `theharvester` |
+| Vulnerabilidades | `nessus` (Tenable, se activa en `https://localhost:8834`) |
 | Anonimato | `tor` + `proxychains` (ya configurado) |
 | Utilidades | `git`, `nano`, `python3`, `pip`, `netcat-traditional`, `iproute2`, `iputils-ping`, `ftp` |
 
@@ -106,6 +107,33 @@ docker rmi <id-imagen-vieja>             # borra la anterior
 >
 > 🧹 Si vienes de la versión con `docker commit`, la primera actualización deja atrás las cadenas de imágenes viejas. Puedes limpiarlas con `docker image prune -f` (solo borra imágenes colgantes).
 
+### Nessus
+
+La imagen trae **Nessus 10.12.7**, descargado del `.deb` oficial de Tenable (no está en los repos de Kali). Arranca solo al levantar el contenedor y escucha en **https://localhost:8834** (y, como la red es `host`, también en la IP del anfitrión).
+
+La primera vez hay que activarlo:
+
+1. Abre `https://localhost:8834` y acepta el aviso del certificado autofirmado.
+2. Elige **Nessus Essentials** (gratis hasta 16 IPs) y pide el código de activación con tu correo.
+3. Pega el código y deja que descargue el feed de plugins (~1,5 GB).
+
+También se puede hacer por consola:
+
+```bash
+docker exec -ti hop_lab /opt/nessus/sbin/nessuscli fetch --register <CODIGO>
+docker exec -ti hop_lab /opt/nessus/sbin/nessuscli update --plugins-only
+```
+
+Los datos (licencia, usuarios, certificados y plugins) están en el volumen **`hop_lab_nessus_data`**, montado en `/opt/nessus/var/nessus`: sobreviven a `down` y a las actualizaciones. Solo se pierden si borras el volumen:
+
+```bash
+docker volume rm hop_lab_nessus_data
+```
+
+Para fijar otra versión en el build: `--build-arg NESSUS_VERSION=10.12.7`.
+
+> ⚠️ Nessus es software propietario de Tenable: el build descarga el instalador oficial y usarlo implica aceptar su licencia. El feed de plugins no va en la imagen, se baja al activar. Con `network_mode: host`, el puerto 8834 queda accesible desde la red local; no lo expongas en redes que no controles.
+
 ### Detalles técnicos
 
 - **`network_mode: host`**: comparte la red del host; las herramientas ven tus interfaces y las reverse shells funcionan sin mapear puertos.
@@ -161,6 +189,7 @@ Kali Linux in Docker, preloaded with the tools I actually use, plus a Python men
 | Post-exploitation | `python3-impacket`, `enum4linux` |
 | Forensics / stego | `exiftool`, `steghide` |
 | OSINT | `theharvester` |
+| Vulnerabilities | `nessus` (Tenable, activated at `https://localhost:8834`) |
 | Anonymity | `tor` + `proxychains` (preconfigured) |
 | Utilities | `git`, `nano`, `python3`, `pip`, `netcat-traditional`, `iproute2`, `iputils-ping`, `ftp` |
 
@@ -237,6 +266,33 @@ docker rmi <old-image-id>                # delete the previous image
 > ⚠️ The old image is deleted. If you'd rather keep it as a rollback point, comment out the `docker rmi` call at the end of `actualizar()`.
 >
 > 🧹 Coming from the `docker commit` version? The first update leaves the old image chains behind. Clean them up with `docker image prune -f` (only dangling images are removed).
+
+### Nessus
+
+The image ships **Nessus 10.12.7**, downloaded from Tenable's official `.deb` (it's not in the Kali repos). It starts automatically with the container and listens on **https://localhost:8834** (and, since networking is `host`, on the host IP too).
+
+First run needs activation:
+
+1. Open `https://localhost:8834` and accept the self-signed certificate warning.
+2. Pick **Nessus Essentials** (free for up to 16 IPs) and request an activation code by email.
+3. Paste the code and let it download the plugin feed (~1.5 GB).
+
+You can also do it from the CLI:
+
+```bash
+docker exec -ti hop_lab /opt/nessus/sbin/nessuscli fetch --register <CODE>
+docker exec -ti hop_lab /opt/nessus/sbin/nessuscli update --plugins-only
+```
+
+Data (license, users, certificates and plugins) lives in the **`hop_lab_nessus_data`** volume, mounted at `/opt/nessus/var/nessus`: it survives `down` and rebuilds. It's only lost if you delete the volume:
+
+```bash
+docker volume rm hop_lab_nessus_data
+```
+
+To pin a different version at build time: `--build-arg NESSUS_VERSION=10.12.7`.
+
+> ⚠️ Nessus is proprietary Tenable software: the build downloads the official installer and using it means accepting their license. The plugin feed is not baked into the image; it's fetched on activation. With `network_mode: host`, port 8834 is reachable from your local network, so don't expose it on networks you don't control.
 
 ### Technical details
 

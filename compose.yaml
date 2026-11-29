@@ -14,5 +14,11 @@ services:
     volumes:
       # Carpeta del host compartida con /home/kali (se configura en .env)
       - ${HOP_HOME:-/home/hop/Descargas/jueguitos}:/home/kali
-    command: tail -f /dev/null
+      # Licencia, usuarios, certificados y feed de plugins de Nessus (~1,5 GB)
+      - nessus_data:/opt/nessus/var/nessus
+    # Nessus no usa systemd dentro del contenedor: se arranca a mano y se deja el contenedor vivo
+    command: ["/bin/sh", "-c", "/opt/nessus/sbin/nessus-service -D; exec tail -f /dev/null"]
     restart: "no"
+
+volumes:
+  nessus_data:

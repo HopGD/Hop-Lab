@@ -203,6 +203,8 @@ def iniciar():
     else:
         print(f"{Fore.YELLOW}  ⚠ Red: {modo.strip() or '?'} (no comparte la IP del anfitrión){Style.RESET_ALL}")
 
+    print(f"{Fore.CYAN}  ℹ Nessus: https://localhost:8834 (actívalo la primera vez){Style.RESET_ALL}")
+
 # Abrir shell interactivo en contenedor
 def abrir_shell():
     out, _ = run_cmd(f'{sudo_prefix()}docker ps -q -f "name=^{CONTAINER_NAME}$"')

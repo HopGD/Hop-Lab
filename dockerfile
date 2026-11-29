@@ -20,6 +20,19 @@ RUN apt-get install -y tor proxychains && \
 
 COPY config/proxychains.conf /etc/proxychains.conf
 
+# Nessus (Tenable): no está en los repos de Kali, se descarga el .deb oficial.
+# El feed de plugins (~1,5 GB) NO se baja en el build: se descarga al activar el escáner.
+# Para fijar una versión concreta: --build-arg NESSUS_VERSION=10.12.7
+ARG NESSUS_VERSION=latest
+RUN mkdir -p /etc/init.d && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends curl ca-certificates && \
+    curl -fsSL -o /tmp/nessus.deb \
+      "https://www.tenable.com/downloads/api/v2/pages/nessus/files/Nessus-${NESSUS_VERSION}-debian10_amd64.deb" && \
+    apt-get install -y /tmp/nessus.deb && \
+    rm -f /tmp/nessus.deb && \
+    apt-get clean && rm -rf /var/lib/apt/lists/*
+
 # Aquí se monta la carpeta del host (ver .env / compose.yaml)
 WORKDIR /home/kali
 
